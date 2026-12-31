@@ -110,10 +110,9 @@ begin
     end process;
 
 
-    u_lms : entity work.lms_filter_core
+    u_lms : entity work.lms_filter_core_opt   -- data Q2.16, vahy Q2.23
         generic map (
-            NUM_TAPS => MAX_TAPS,
-            DATA_W   => DATA_W
+            NUM_TAPS => MAX_TAPS
         )
         port map (
             clk          => clk,
