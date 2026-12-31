@@ -171,6 +171,14 @@ architecture rtl of top_level is
 
     signal phy_reset_vec_s    : std_logic_vector(0 to 0) := (others => '0');
 
+    -- Status for firmware (AXI GPIO control_from_mb, channel 2):
+    --   15..0  number of finished samples (firmware waits until it changes)
+    --   17..16 selected algorithm (00 LMS, 01 NLMS, 10 RLS)
+    --   18     adaptation frozen
+    signal status_to_mb_s     : std_logic_vector(31 downto 0) := (others => '0');
+    signal done_count_s       : unsigned(15 downto 0) := (others => '0');
+    signal dsp_alg_sync_s     : std_logic_vector(1 downto 0) := (others => '0');
+
 
     ---------------------------------------------------------------------------
     -- Request handshake from 125 MHz domain to 25 MHz filter domain
@@ -309,6 +317,7 @@ begin
             --------------------------------------------------------------------
             y_result_to_mb_tri_i => y_result_to_mb_s,
             e_result_to_mb_tri_i => e_result_to_mb_s,
+            status_to_mb_tri_i   => status_to_mb_s,
 
             --------------------------------------------------------------------
             -- DDR3 SDRAM
@@ -537,6 +546,7 @@ begin
 
                 y_result_to_mb_s          <= (others => '0');
                 e_result_to_mb_s          <= (others => '0');
+                done_count_s              <= (others => '0');
 
                 metrics_valid_meta_sys_s  <= '0';
                 metrics_valid_sys_s       <= '0';
@@ -556,6 +566,7 @@ begin
                 if (filter_valid_sync_sys_s xor filter_valid_sync_d_sys_s) = '1' then
                     y_result_to_mb_s <= y_result_filter_vec_s;
                     e_result_to_mb_s <= e_result_filter_vec_s;
+                    done_count_s     <= done_count_s + 1;   -- result is ready
                 end if;
 
                 ----------------------------------------------------------------
@@ -569,6 +580,17 @@ begin
             end if;
         end if;
     end process;
+
+
+    status_to_mb_s(15 downto 0)  <= std_logic_vector(done_count_s);
+    status_to_mb_s(17 downto 16) <= dsp_alg_sync_s;
+    status_to_mb_s(18)           <= dsp_led_sys_s(7);
+    status_to_mb_s(31 downto 19) <= (others => '0');
+
+    -- selected algorithm, decoded from the synchronised filter LEDs
+    dsp_alg_sync_s <= "01" when dsp_led_sys_s(1) = '1' else
+                      "10" when dsp_led_sys_s(2) = '1' else
+                      "00";
 
 
     ---------------------------------------------------------------------------
