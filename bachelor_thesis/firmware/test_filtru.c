@@ -13,6 +13,8 @@ int main(void)
     uint32_t st;
 
     xil_printf("\r\n=== Test LMS filtru ===\r\n");
+    xil_printf("Program bezi v pameti: %s\r\n",
+               (uintptr_t)&main >= 0x80000000U ? "DDR3" : "BRAM");
 
     st = Xil_In32(STATUS_ADDR);
     xil_printf("Algoritmus: %d (0 = LMS), zmrazeno: %d\r\n",
