@@ -8,11 +8,10 @@ from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QGraphicsEllipseItem, QHBoxLayout,
                                QLabel, QPushButton, QVBoxLayout, QWidget)
 import radar_lms as r
-from gui_spolecne import BARVY, PANEL, TEXT2, Stranka, bunky, cz, graf, karta, karty_cisel, legenda, stitek, tabulka, zalozky
+from gui_spolecne import BARVY, KRIZEK, PANEL, TEXT2, Stranka, bunky, cz, graf, karta, karty_cisel, legenda, stitek, tabulka, zalozky
 
 ELEVACE = (0.1, 0.5, 0.9, 1.3, 1.7, 2.2, 3.2, 4.5, 6.3, 8.7, 13.7, 21.6)
-STUPNICE = pg.ColorMap(np.linspace(0, 1, 5), ["#15406f", "#1f6fc4", "#4fa3ee", "#a5d2fb", "#ffffff"])
-MIN_DB, MAX_DB = -20, 45
+LUT = np.array([pg.mkColor(b).getRgb() for b in r.BARVY_CHMU], np.uint8)          # stupnice CHMU
 OBLASTI = (("celkem", "celkem"), ("teren", "terén"), ("ruseni mimo mapu", "rušení mimo mapu"), ("srazky mimo teren", "srážky mimo terén"), ("srazky pres teren", "srážky přes terén"))
 METODY = (("vstup", "bez filtru", BARVY["vstup"]), ("odecet", "odečtení mapy", "#9aa4b2"), ("lms", "LMS", BARVY["lms"]))
 nacti = functools.lru_cache(maxsize=24)(r.priprav)
@@ -32,12 +31,13 @@ class Mapa(QFrame):
         self.graf = pg.PlotWidget(background=PANEL); v.addWidget(self.graf, 1)
         p = self.graf.getPlotItem(); p.hideAxis("left"); p.hideAxis("bottom"); p.hideButtons(); p.setMenuEnabled(False)
         p.setAspectLocked(True); p.setRange(xRange=(-265, 265), yRange=(-265, 265), padding=0); p.setMouseEnabled(False, False)
-        self.obraz = pg.ImageItem(axisOrder="row-major"); self.obraz.setColorMap(STUPNICE); self.obraz.setLevels((MIN_DB, MAX_DB))
+        self.obraz = pg.ImageItem(axisOrder="row-major"); self.obraz.setLookupTable(LUT); self.obraz.setLevels((0, 15))
+        self.podklad = QGraphicsEllipseItem(-self.DOSAH, -self.DOSAH, 2 * self.DOSAH, 2 * self.DOSAH); self.podklad.setBrush(pg.mkBrush("#d3d6d9")); self.podklad.setPen(pg.mkPen(None)); p.addItem(self.podklad)
         p.addItem(self.obraz)
         for km in (100, 200):
-            k = QGraphicsEllipseItem(-km, -km, 2 * km, 2 * km); k.setPen(pg.mkPen("#46505b", width=1)); p.addItem(k)
-            t = pg.TextItem(f"{km} km", color=TEXT2, anchor=(0.5, 1)); t.setPos(0, km); p.addItem(t)
-        self.paprsek = pg.PlotDataItem(pen=pg.mkPen("#ffffff", width=1.5, style=Qt.DashLine)); p.addItem(self.paprsek)
+            k = QGraphicsEllipseItem(-km, -km, 2 * km, 2 * km); k.setPen(pg.mkPen("#7d858d", width=1)); p.addItem(k)
+            t = pg.TextItem(f"{km} km", color="#1b1f24", anchor=(0.5, 1), fill=pg.mkBrush(211, 214, 217, 190)); t.setPos(0, km); p.addItem(t)
+        self.paprsek = pg.PlotDataItem(pen=pg.mkPen("#111111", width=1.8, style=Qt.DashLine)); p.addItem(self.paprsek)
         self.graf.scene().sigMouseMoved.connect(self._pohyb)
         self.graf.scene().sigMouseClicked.connect(lambda e: self._vyber(e.scenePos()))
         s = (np.arange(self.BODU) + 0.5) / self.BODU * 2 * self.DOSAH - self.DOSAH
@@ -66,7 +66,7 @@ class Mapa(QFrame):
         self.data, self.bin_km = data, bin_km
         b = (self._km / bin_km).astype(int); mimo = b >= data.shape[1]
         v = data[self._az, np.where(mimo, 0, b)].astype(np.float32)
-        v[mimo | (v <= r.DNO + 4)] = np.nan
+        v = np.clip(np.floor((v - r.PRAH) / 4), 0, 14) + np.where(mimo | (v < r.PRAH), np.nan, 0.5)      # cislo stupne, pod 4 dBZ nic
         self.obraz.setImage(v, autoLevels=False)
         self.obraz.setRect(-self.DOSAH, -self.DOSAH, 2 * self.DOSAH, 2 * self.DOSAH)      # az po setImage, predtim neni znama velikost
 
@@ -106,11 +106,13 @@ class Radar(Stranka):
             x.azimut.connect(self.nastav_azimut); x.ukazatel.connect(lambda t: self.kde.setText(t)); m.addWidget(x, 1)
         obsah.addLayout(m, 3)
         l = QHBoxLayout(); self.kde = stitek("Najeď na mapu, kliknutím vybereš paprsek", "popis"); l.addWidget(self.kde); l.addStretch(1)
-        l.addWidget(stitek(f"{MIN_DB} dBZ".replace("-", "−"), "popis")); pruh = QLabel(); pruh.setFixedSize(180, 10)
-        zast = ", ".join(f"stop:{p:.2f} {STUPNICE.map(p, 'qcolor').name()}" for p in np.linspace(0, 1, 5))
-        pruh.setStyleSheet(f"border-radius:5px; background: qlineargradient(x1:0,x2:1, {zast});"); l.addWidget(pruh); l.addWidget(stitek(f"{MAX_DB} dBZ", "popis"))
+        l.addWidget(stitek("dBZ", "popis"))                                   # legenda po stupnich jako na snimcich CHMU
+        pas = QHBoxLayout(); pas.setSpacing(0); l.addLayout(pas)
+        for db, b in zip(r.STUPNE, r.BARVY_CHMU):
+            c = QLabel(str(db)); c.setAlignment(Qt.AlignCenter); c.setFixedSize(26, 18); jas = pg.mkColor(b).lightness()
+            c.setStyleSheet(f"background:{b}; color:{'#ffffff' if jas < 115 or db in (4, 8, 12, 16, 52, 56) else '#000000'}; font-size:11px; font-weight:600;"); pas.addWidget(c)
         obsah.addLayout(l)
-        k, hl, g = karta(""); self.t_paprsek = k.titulek; self.profil = graf("vzdálenost [km]", "odrazivost [dBZ]"); self.krivky = {}
+        k, hl, g = karta(""); self.t_paprsek = k.titulek; self.profil = graf("vzdálenost (km)", "odrazivost (dBZ)"); self.krivky = {}
         self.profil.setMouseEnabled(False, False); self.profil.setYRange(r.DNO, 70, padding=0.02)
         for klic, sirka in (("vstup", 1.5), ("lms", 2.2), ("chmu", 1.8)):
             self.krivky[klic] = self.profil.plot(pen=pg.mkPen(BARVY[klic], width=sirka))
@@ -120,14 +122,14 @@ class Radar(Stranka):
     def _chyby(self):
         """Chyba proti korekci CHMU podle oblasti a podle posunu mapy, pro zvolene mereni a elevaci."""
         obsah = self._zalozka("Chyby podle oblastí"); leg = [(t, b) for _, t, b in METODY]
-        k, hl, g = karta("Chyba proti korekci ČHMÚ"); legenda(hl, leg); self.g_obl = graf("", "chyba [dB]"); self.g_obl.setMouseEnabled(False, False); g.addWidget(self.g_obl); obsah.addWidget(k, 3)
+        k, hl, g = karta("Chyba proti korekci ČHMÚ"); legenda(hl, leg); self.g_obl = graf("", "chyba (dB)"); self.g_obl.setMouseEnabled(False, False); g.addWidget(self.g_obl); obsah.addWidget(k, 3)
         self.g_obl.getAxis("bottom").setTicks([[(i, t) for i, (_, t) in enumerate(OBLASTI)]]); self.sloupce = []
         for i, (_, _, b) in enumerate(METODY):
             s = pg.BarGraphItem(x=np.arange(len(OBLASTI)) + 0.25 * (i - 1), height=np.zeros(len(OBLASTI)), width=0.23, brush=b, pen=None); self.g_obl.addItem(s); self.sloupce.append(s)
         dole = QHBoxLayout(); dole.setSpacing(12); obsah.addLayout(dole, 2)
         k, _, g = karta("Hodnoty"); self.tab = tabulka(["Oblast", "Plocha", "Bez filtru", "Odečtení", "LMS"]); g.addWidget(self.tab); dole.addWidget(k, 1)
-        k, hl, g = karta("Terén: vliv posunu mapy (model)"); legenda(hl, leg[1:]); self.g_pos = graf("posun mapy [bin]", "chyba [dB]"); self.g_pos.setMouseEnabled(False, False); g.addWidget(self.g_pos); dole.addWidget(k, 1)
-        self.k_pos = [self.g_pos.plot(pen=pg.mkPen(b, width=2), symbol="o", symbolSize=8, symbolBrush=b, symbolPen=None) for _, _, b in METODY[1:]]
+        k, hl, g = karta("Terén: vliv posunu mapy (model)"); legenda(hl, leg[1:]); self.g_pos = graf("posun mapy (počet binů)", "chyba (dB)"); self.g_pos.setMouseEnabled(False, False); g.addWidget(self.g_pos); dole.addWidget(k, 1)
+        self.k_pos = [self.g_pos.plot(pen=pg.mkPen(b, width=2), symbol=KRIZEK, symbolSize=10, symbolBrush=None, symbolPen=pg.mkPen(b, width=2)) for _, _, b in METODY[1:]]
         self.zde = pg.InfiniteLine(angle=90, pen=pg.mkPen(TEXT2, style=Qt.DashLine)); self.g_pos.addItem(self.zde)
 
     def _kresli_chyby(self):
@@ -137,6 +139,9 @@ class Radar(Stranka):
             s.setOpts(height=np.nan_to_num(v))
         for i, (k, t) in enumerate(OBLASTI):
             bunky(self.tab, i, [t.replace("\n", " "), cz(100 * obl[k].mean(), 1, " %")] + [cz(v, 1, " dB") for v in h[:, i]])
+        vid = [r.viditelnost(self.u, self.z, self.m0, v) for v in (self.u, self.odecet, self.lms)]
+        for i, (t, k) in enumerate((("viditelné odrazy terénu", 0), ("ztracené srážky", 2))):
+            bunky(self.tab, len(OBLASTI) + i, [t, "od 4 dBZ"] + [cz(100 * v[k] / v[k + 1], 1, " %") if v[k + 1] else "–" for v in vid])
         body = []
         for p in range(9):
             m = r.poskod(self.m0, p, self.kalibrace.value()); v = r.vstup(self.u, m)

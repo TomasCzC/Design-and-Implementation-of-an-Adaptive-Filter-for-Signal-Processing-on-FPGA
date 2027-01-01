@@ -40,7 +40,7 @@ Oba výpisy ulož nebo vyfoť, patří do kapitoly 4.2.3.
 2. Na PC `ping 192.168.1.50`.
 3. Na PC ve složce `python`: `python udp_klient.py`
 
-Má vyjít `vse stejne jako Python`. Rychlost z výpisu patří do tabulky 4.5.
+Má vyjít `vse stejne jako Python` a na řádku `FFT blok` `vse stejne jako model`. Rychlost z výpisu patří do tabulky 4.5.
 
 ## 4. Radarová data
 
@@ -51,7 +51,7 @@ Až projde krok 3:
 1. Vpravo nahoře zvol **Deska**, adresa `192.168.1.50`. Na stránce Radar dej **Spustit na desce**.
 2. `Shoda desky s modelem` má být 100 %. Rychlost si zapiš.
 3. **Uložit obrázek okna**, soubor je v `results`.
-4. Totéž udělej na stránce **Signály**.
+4. Totéž udělej na stránce **Signály**. V záložce Všechny grafy má být nad spektrem `FFT blok v desce`.
 
 Bez grafického okna totéž udělá `python radar_lms.py --ip 192.168.1.50`.
 
@@ -62,6 +62,8 @@ Bez grafického okna totéž udělá `python radar_lms.py --ip 192.168.1.50`.
 | `no targets found` | JTAG kabel nebo ovladač | kabel do J17, zapnout desku, zkusit jiný port USB |
 | terminál je prázdný | špatný COM nebo rychlost | kabel do J15, 115200 Bd, nahrát program znovu |
 | `filtr neodpovida` | filtr nevrací stav | byl nahraný správný `top_level.bit`? |
+| `FFT blok: v desce neni` | starý bitstream nebo starý program | nahrát nový `top_level.bit` a `radar_udp.elf` |
+| filtr nejde vůbec a dřív šel | chyba nového sestavení | přejmenovat `C:\fpga\build_bez_fft` na `C:\fpga\build` a nahrát znovu |
 | BRAM projde, DDR ne | paměť DDR3 | vypnout a zapnout desku, nahrát znovu |
 | `CHYBA 2` | PHY nebo MDIO | vypnout a zapnout desku |
 | `Linka` se neobjeví | kabel nebo adaptér | jiný kabel, svítí LED na konektoru? |

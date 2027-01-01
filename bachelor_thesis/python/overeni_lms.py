@@ -124,8 +124,8 @@ if __name__ == "__main__":
             print(f"{nazev:24s}{r[0]:7.2f}{r[1]:8.2f}{r[2]:9.2f}{r[3]:8.2f}   {'OK' if sa and sb else 'NESEDI'}")
             vysledky.append([nazev, n, mu, *[f"{q:.2f}" for q in r], int(v[:, 4].max()), sa, sb])
             if mu == 0.002 and h is H1:
-                krivky = [(j, (q - s) ** 2) for j, q in (("float", ef), ("původní Q16.16", v[:, 1] / S),
-                                                        ("nové Q2.16 / Q2.23", v[:, 3] / S))]
+                krivky = [(j, (q - s) ** 2) for j, q in (("plovoucí řádová čárka", ef), ("původní Q16.16", v[:, 1] / S),
+                                                        ("nové Q2.16/Q2.23", v[:, 3] / S))]
 
     out = BP / "results"; out.mkdir(exist_ok=True)
     with open(out / "overeni_lms.csv", "w", newline="", encoding="utf-8-sig") as f:
@@ -134,13 +134,11 @@ if __name__ == "__main__":
                     "SNR nove [dB]", "taktu na vzorek", "puvodni = Python", "nove = Python"])
         w.writerows(vysledky)
     try:
-        import matplotlib; matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        fig, ax = plt.subplots(figsize=(8, 4.5))
-        for (j, k), styl in zip(krivky, (dict(color="0.65", lw=5), dict(color="#c44e17", lw=1.8), dict(color="#1a5fb4", lw=1.8))):
-            ax.plot(10 * np.log10(np.convolve(k, np.ones(1000) / 1000, "valid")), label=j, **styl)
-        ax.set(xlabel="vzorek", ylabel="zbytkový šum [dB]", title="Učení LMS filtru, μ = 0,002 (VHDL simulace)")
-        ax.grid(alpha=0.3); ax.legend(); fig.tight_layout(); fig.savefig(out / "uceni_lms.png", dpi=150)
+        import styl_grafu as g
+        f, ax = g.plt.subplots(figsize=(6.3, 3.5)); B = 1000                    # jeden bod = prumer z 1000 vzorku
+        for (j, k), (barva, v, t) in zip(krivky, (("cerna", 10, 3.6), ("oranzova", 6, 1.4), ("modra", 5, 1.1))):
+            g.rada(ax, B * (np.arange(len(k) // B) + 1), 10 * np.log10(k[:len(k) // B * B].reshape(-1, B).mean(1)), j, barva, v, t)
+        g.osy(ax, "pořadí vzorku n (–)", "výkon zbytkového šumu (dB)"); ax.set_xlim(0, None); ax.legend(); g.uloz(f, out / "uceni_lms")
     except ImportError:
         print("(graf preskocen, chybi matplotlib)")
     print("\nVSE V PORADKU" if ok else "\nNECO NESEDI")

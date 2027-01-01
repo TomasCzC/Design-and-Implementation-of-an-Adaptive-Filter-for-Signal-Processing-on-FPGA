@@ -4,6 +4,9 @@
 -- zapise x a d, nastavi valid, ceka na zmenu citace "hotovo" a precte y a e.
 -- Navic precte vysledek hned po zapisu, aby bylo videt, proc se cekat musi.
 --
+-- Od vzorku FFT_OD sbira FFT blok spektrum, na konci se precte stejne jako ve firmwaru.
+-- spektrum.txt : "re im"
+--
 -- vstup.txt : "x d"          vystup.txt : "y e y_hned doba_ns"
 -- ============================================================================
 library ieee;
@@ -69,6 +72,9 @@ begin
     process
         file f_in  : text open read_mode  is "vstup.txt";
         file f_out : text open write_mode is "vystup.txt";
+        file f_fft : text open write_mode is "spektrum.txt";
+        constant FFT_OD : integer := 300;
+        variable n      : integer := 0;
         variable l, o   : line;
         variable a, b   : integer;
         variable y_hned : integer;
@@ -108,12 +114,37 @@ begin
 
         while not endfile(f_in) loop
             readline(f_in, l); read(l, a); read(l, b);
+            if n = FFT_OD then
+                control_from_mb_tri_o(3) <= '1'; takty(10);
+                control_from_mb_tri_o(3) <= '0'; takty(10);
+                assert status_to_mb_tri_i(19) = '0' report "Spektrum hlasi hotovo moc brzy" severity failure;
+            end if;
+            n := n + 1;
             vzorek(a, b);
             write(o, integer'image(to_integer(signed(y_result_to_mb_tri_i))) & " " &
                      integer'image(to_integer(signed(e_result_to_mb_tri_i))) & " " &
                      integer'image(y_hned) & " " & integer'image((now - t0) / 1 ns));
             writeline(f_out, o);
         end loop;
+        t0 := now;
+        while status_to_mb_tri_i(19) = '0' loop
+            takty(1);
+            assert now - t0 < 3 ms report "FFT blok neodpovida" severity failure;
+        end loop;
+        for k in 0 to 1023 loop
+            control_from_mb_tri_o(25 downto 16) <= std_logic_vector(to_unsigned(k, 10));
+            control_from_mb_tri_o(5) <= '1';
+            loop
+                takty(1);
+                exit when unsigned(status_to_mb_tri_i(29 downto 20)) = k;
+            end loop;
+            write(o, integer'image(to_integer(signed(y_result_to_mb_tri_i))) & " " &
+                     integer'image(to_integer(signed(e_result_to_mb_tri_i))));
+            writeline(f_fft, o);
+        end loop;
+        control_from_mb_tri_o <= (others => '0'); takty(3);
+        assert to_integer(signed(e_result_to_mb_tri_i)) /= 0 report "Registr e se nevratil" severity warning;
+        file_close(f_fft);
         report "KONEC TESTU";
         file_close(f_out);
         finish;

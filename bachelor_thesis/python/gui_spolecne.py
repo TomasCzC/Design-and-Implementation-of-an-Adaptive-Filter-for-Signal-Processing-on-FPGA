@@ -3,9 +3,10 @@ from datetime import datetime
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QObject, Qt, QThread, Signal
-from PySide6.QtGui import QValidator
+from PySide6.QtGui import QPainterPath, QValidator
 from PySide6.QtWidgets import (QAbstractItemView, QDoubleSpinBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QProgressBar, QPushButton,
                                QSlider, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+import fft_model
 import overeni_lms as o
 import udp_klient
 
@@ -125,8 +126,33 @@ def bunky(t, i, hodnoty, vlevo=(0,)):
         b = QTableWidgetItem(w); b.setTextAlignment((Qt.AlignLeft if j in vlevo else Qt.AlignRight) | Qt.AlignVCenter); t.setItem(i, j, b)
 
 
+class Osa(pg.AxisItem):
+    """Popisky s desetinnou carkou a mezerou mezi tisici."""
+    def tickStrings(self, hodnoty, meritko, krok):
+        return [t.replace("-", "−").replace(".", ",") if "e" in t or len(t.split(".")[0].lstrip("-")) < 5 else
+                f"{float(t):,.0f}".replace(",", "\u202f").replace("-", "−") for t in super().tickStrings(hodnoty, meritko, krok)]
+
+
+def krizek():
+    c = QPainterPath(); c.moveTo(-0.5, -0.5); c.lineTo(0.5, 0.5); c.moveTo(-0.5, 0.5); c.lineTo(0.5, -0.5); return c
+
+
+KRIZEK = krizek()
+
+
+def body_pri_priblizeni(g, nejvic=120):
+    """Vzorky jsou krizky x. Ukazou se, jakmile jich je videt tak malo, ze se neslijou."""
+    def uprav(*_):
+        a, b = g.getPlotItem().getViewBox().viewRange()[0]
+        for c in g.getPlotItem().listDataItems():
+            x = c.getOriginalDataset()[0]; n = 0 if x is None or not len(x) else int(((x >= a) & (x <= b)).sum()); chci = KRIZEK if 0 < n <= nejvic else None
+            if c.opts["symbol"] is not chci:
+                c.setSymbolBrush(None); c.setSymbolPen(pg.mkPen(c.opts["pen"].color(), width=1.5)); c.setSymbolSize(8); c.setSymbol(chci)
+    g.getPlotItem().getViewBox().sigXRangeChanged.connect(uprav); g.uprav_body = uprav
+
+
 def graf(x, y):
-    g = pg.PlotWidget(background=PANEL); p = g.getPlotItem(); p.setMenuEnabled(False); p.hideButtons(); p.showGrid(y=True, alpha=0.12)
+    g = pg.PlotWidget(background=PANEL, axisItems={k: Osa(k) for k in ("bottom", "left")}); p = g.getPlotItem(); p.setMenuEnabled(False); p.hideButtons(); p.showGrid(y=True, alpha=0.12)
     for osa, t in (("bottom", x), ("left", y)):
         p.setLabel(osa, t, color=TEXT2); p.getAxis(osa).setPen(LINKA); p.getAxis(osa).setTextPen(TEXT2); p.getAxis(osa).enableAutoSIPrefix(False)
     return g
@@ -144,8 +170,8 @@ class Deska(QObject):
     """Vypocet na desce bezi v samostatnem vlakne, okno zustava ovladatelne."""
     postup, hotovo, chyba = Signal(int), Signal(object, float, int), Signal(str)
 
-    def __init__(self, ip, vstup):
-        super().__init__(); self.ip, self.vstup = ip, vstup
+    def __init__(self, ip, vstup, spektrum=None):
+        super().__init__(); self.ip, self.vstup, self.spektrum = ip, vstup, spektrum
 
     def spust(self):
         try:
@@ -155,7 +181,7 @@ class Deska(QObject):
                 p = 100 * n // len(self.vstup)
                 if p != minule[0]:
                     minule[0] = p; self.postup.emit(p)
-            v, cas, op, _ = udp_klient.filtruj(self.ip, self.vstup, 182, postup)
+            v, cas, op, _ = udp_klient.filtruj(self.ip, self.vstup, 182, postup, self.spektrum)
             self.hotovo.emit(v, cas, op)
         except SystemExit as e:
             self.chyba.emit(str(e).replace("CHYBA: ", ""))
@@ -192,8 +218,11 @@ class Stranka(QWidget):
         if not deska and self.deska_e is not None:
             self.zahod_desku(); self.kresli()
 
+    def chci_spektrum(self):
+        return None                                     # stranka Radar spektrum nepotrebuje
+
     def zahod_desku(self):
-        self.deska_e = None
+        self.deska_e = self.spektrum = None
         for k in ("shoda", "rychlost"):
             self.karty[k].setText("–")
 
@@ -203,7 +232,7 @@ class Stranka(QWidget):
         self.adresa = self.lista.ip.text().strip()
         self.zamek(True); self.lista.zamek(True); self.spustit.setEnabled(False); self.pruh.setValue(0)
         self.stav.setText(f"Posílám {len(self.vstup):,} vzorků…".replace(",", " "))
-        self.vlakno = QThread(self); self.prace = Deska(self.adresa, self.vstup); self.prace.moveToThread(self.vlakno)
+        self.vlakno = QThread(self); self.prace = Deska(self.adresa, self.vstup, self.chci_spektrum()); self.prace.moveToThread(self.vlakno)
         self.vlakno.started.connect(self.prace.spust); self.prace.postup.connect(self.pruh.setValue)
         self.prace.hotovo.connect(self._hotovo); self.prace.chyba.connect(self._chyba); self.vlakno.start()
 
@@ -212,12 +241,24 @@ class Stranka(QWidget):
         self.zamek(False); self.lista.zamek(False); self.spustit.setEnabled(True)
 
     def _hotovo(self, v, cas, op):
-        self._konec(); self.deska_e = v; spatne = int((v[:, 1] != self.model_e).sum())
+        self._konec(); self.deska_e, self.spektrum = v, self.prace.spektrum; spatne = int((v[:, 1] != self.model_e).sum())
         self.karty["shoda"].setText("100 %" if not spatne else f"{spatne} chyb")
         self.karty["rychlost"].setText(f"{len(v) / cas / 1000:,.0f} tis./s".replace(",", " "))
         self.stav.setText(f"Hotovo za {cz(cas)} s, opakovaných paketů {op}. " +
-                          ("Pozor, 127.0.0.1 je simulovaná deska, ne FPGA." if self.adresa.startswith("127.") else "Grafy ukazují výsledek z desky."))
+                          ("Pozor, 127.0.0.1 je simulovaná deska, ne FPGA." if self.adresa.startswith("127.") else "Grafy ukazují výsledek z desky.") + self.zprava_fft())
         self.kresli()
+
+    def zprava_fft(self):
+        """Porovna spektrum z FFT bloku s modelem."""
+        if self.spektrum is None:
+            return ""
+        if "od" not in self.spektrum:
+            return " Na FFT je potřeba aspoň 1024 vzorků."
+        if self.spektrum["z"] is None:
+            return " FFT blok v desce neodpověděl, spektrum je z PC."
+        u, xy = slice(self.spektrum["od"], self.spektrum["od"] + 1024), self.spektrum["xy"]
+        ref = fft_model.fft(self.vstup[u, 0 if xy else 1], self.deska_e[u, 0 if xy else 1]); n = int((self.spektrum["z"] != ref).sum())
+        return " Spektrum je z FFT bloku, shoda 100 %." if not n else f" FFT blok se od modelu liší v {n} hodnotách."
 
     def _chyba(self, t):
         self._konec(); self.pruh.setValue(0); self.stav.setText(f"Nepovedlo se: {t}")

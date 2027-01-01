@@ -96,6 +96,19 @@ def oblasti(u, z, mapa):
             "ruseni mimo mapu": (u > DNO) & (z <= DNO) & (mapa <= DNO),
             "srazky mimo teren": (z > DNO) & (mapa <= DNO), "srazky pres teren": (z > DNO) & (mapa > DNO)}
 
+# Stupnice CHMU: 15 stupnu po 4 dBZ od 4 do 60 dBZ, slabsi odrazy se nezobrazuji.
+# Barvy jsou prectene z https://opendata.chmi.cz/meteorology/weather/radar/scl/scl-dbz-mmh.png
+PRAH = 4
+STUPNE = list(range(4, 64, 4))
+BARVY_CHMU = ["#380070", "#3000a8", "#0000fc", "#006cc0", "#00a000", "#00bc00", "#34d800", "#9cdc00",
+              "#e0dc00", "#fcb000", "#fc8400", "#fc5800", "#fc0000", "#a00000", "#fcfcfc"]
+
+def viditelnost(u, z, mapa, v):
+    """Co by bylo videt na snimku CHMU (od 4 dBZ). Vraci pocty binu: zbyle odrazy terenu,
+    vsechny odrazy terenu, ztracene srazky, vsechny srazky."""
+    t, s = (z <= DNO) & (mapa > DNO) & (u >= PRAH), z >= PRAH
+    return np.array([(v[t] >= PRAH).sum(), t.sum(), (v[s] < PRAH).sum(), s.sum()], float)
+
 class Soucty(dict):
     def pridej(self, klic, chyba):
         a = self.setdefault(klic, [0.0, 0]); a[0] += float((chyba ** 2).sum()); a[1] += chyba.size
@@ -103,29 +116,31 @@ class Soucty(dict):
         return (self[klic][0] / self[klic][1]) ** 0.5 if self.get(klic, (0, 0))[1] else float("nan")
 
 
-def grafy(u, e, z, posuny, krivky, kam):
-    import matplotlib; matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.colors import LinearSegmentedColormap
-    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 11})
-    cm = LinearSegmentedColormap.from_list("modra", ["#dbe9fb", "#86b6ef", "#2a78d6", "#104281", "#0b2447"])
-    f, ax = plt.subplots(1, 3, figsize=(12.5, 4.6), subplot_kw={"projection": "polar"})
-    for a, (v, t) in zip(ax, ((u, "(a) vstup s rušením"), (e, "(b) výstup filtru LMS"), (z, "(c) korekce ČHMÚ"))):
-        v = np.ma.masked_less_equal(v, DNO + 4)
-        a.set_theta_zero_location("N"); a.set_theta_direction(-1)
-        p = a.pcolormesh(np.deg2rad(np.arange(361)), np.arange(v.shape[1] + 1) * 0.4, v.T, cmap=cm, vmin=-20, vmax=45, rasterized=True)
-        a.set_title(t, pad=12); a.set_xticks([0, np.pi], ["sever", "jih"]); a.grid(color="#c3c2b7", lw=.5)
-        a.set_yticks([100, 200], ["100 km", "200 km"], color="#52514e", fontsize=8); a.spines["polar"].set_color("#c3c2b7")
-    c = f.colorbar(p, ax=ax, shrink=.75, pad=.03); c.set_label("odrazivost [dBZ]"); c.outline.set_visible(False)
-    f.savefig(kam / "radar_lms.pdf", dpi=300, bbox_inches="tight"); f.savefig(kam / "radar_lms.png", dpi=110, bbox_inches="tight")
+def mapy(pole, kam, bin_km=0.4):
+    """Mapy odrazivosti v polarnich souradnicich. pole = [(data, nadpis), ...]"""
+    import styl_grafu as g
+    from matplotlib.colors import BoundaryNorm, ListedColormap
+    cm, norma = ListedColormap(BARVY_CHMU), BoundaryNorm([*STUPNE, 64], 15)
+    f, ax = g.plt.subplots(1, 3, figsize=(12.5, 4.4), subplot_kw={"projection": "polar"}, gridspec_kw={"wspace": 0.28})
+    for a, (v, t) in zip(ax, pole):
+        v = np.ma.masked_less(np.minimum(v, 63.9), PRAH); a.set_theta_zero_location("N"); a.set_theta_direction(-1)
+        p = a.pcolormesh(np.deg2rad(np.arange(361)), np.arange(v.shape[1] + 1) * bin_km, v.T, cmap=cm, norm=norma, rasterized=True); a.set_facecolor("#e4e4e4")
+        a.set_title(t, pad=12, fontsize=12); a.set_xticks(np.deg2rad([0, 90, 180, 270]), ["S", "V", "J", "Z"], fontsize=11); a.grid(color="#8f9499", lw=.5)
+        a.set_yticks([100, 200], ["100 km", "200 km"]); a.set_rlabel_position(315); a.spines["polar"].set_color("#8a897f"); a.tick_params(pad=1)
+        for l in a.get_yticklabels():
+            l.set(fontsize=8, bbox=dict(fc="white", ec="none", pad=0.8, alpha=.85))
+    c = f.colorbar(p, ax=ax, shrink=.9, pad=.04, ticks=STUPNE); c.ax.minorticks_off(); c.set_label("odrazivost (dBZ)", fontsize=11); c.ax.tick_params(length=0); c.ax.grid(False)
+    g.uloz(f, kam)
 
-    f, a = plt.subplots(figsize=(6.3, 3.3))
-    for (nazev, y), barva in zip(krivky.items(), ("#f47230", "#257de0")):
-        a.plot(posuny, y, color=barva, lw=2, marker="o", ms=6)
-        a.annotate(nazev, (posuny[-1], y[-1]), xytext=(8, 0), textcoords="offset points", va="center")
-    a.set(xlabel="posun mapy terénu [bin]", ylabel="chyba v místech terénu [dB]", ylim=(0, None), xticks=posuny)
-    a.spines[["top", "right"]].set_visible(False); a.grid(axis="y", color="#e5e5e0", lw=.7); a.set_axisbelow(True)
-    f.savefig(kam / "radar_posun.pdf", bbox_inches="tight"); f.savefig(kam / "radar_posun.png", dpi=130, bbox_inches="tight")
+
+def grafy(u, e, z, posuny, krivky, kam):
+    import styl_grafu as g
+    mapy([(u, "(a) bez korekce, U"), (z, "(b) po korekci, Z"), (np.where(z <= DNO, u, DNO), "(c) odstraněná echa")], kam / "radar_uz")
+    mapy([(u, "(a) vstup s rušením"), (e, "(b) výstup filtru LMS"), (z, "(c) korekce ČHMÚ")], kam / "radar_lms")
+    f, a = g.plt.subplots(figsize=(5.2, 3.1))
+    for (nazev, y), barva in zip(krivky.items(), ("oranzova", "modra")):
+        g.rada(a, posuny, y, nazev, barva)
+    g.osy(a, "posun mapy terénu (počet binů)", "chyba v místech terénu (dB)"); a.set_ylim(0, None); a.set_xticks(posuny); a.legend(loc="upper left"); g.uloz(f, kam / "radar_posun")
 
 
 def main():
@@ -143,7 +158,7 @@ def main():
     kam = o.BP / "results"; kam.mkdir(exist_ok=True)
     print(f"mereni: {len(vybrane)}, vyhodnocena: {len(testy)}, elevace: {a.elevace}, numba: {'ano' if njit else 'ne'}")
 
-    S, posuny = Soucty(), list(range(0, 6))
+    S, V, posuny = Soucty(), {}, list(range(0, 6))
     for k in elevace:
         for c in testy:
             u, z, mapa = priprav(a.data, vybrane, c, k)
@@ -152,6 +167,7 @@ def main():
                 m = poskod(mapa, posun, db); v = vstup(u, m)
                 vysl = {"bez filtru": u, "odecet": np.maximum(u - (m - DNO), DNO), "LMS": na_dbz(jadro(v[:, 0], v[:, 1], MU), u.shape)}
                 for n, r in vysl.items():
+                    V[posun, db, n] = V.get((posun, db, n), 0) + viditelnost(u, z, mapa, r)
                     for jm, maska in obl.items():
                         S.pridej((posun, db, n, jm), (r - z)[maska])
 
@@ -165,6 +181,13 @@ def main():
         for nazev, p, d in POKUSY:
             r = [S.rmse((p, d, n, jm)) for jm in ("teren", "celkem") for n in ("bez filtru", "odecet", "LMS")]
             w.writerow([nazev, p, d] + [f"{v:.2f}" for v in r]); print(f"{nazev:26s}{r[1]:8.1f}{r[2]:8.1f}")
+
+    with open(kam / "radar_viditelnost.csv", "w", newline="") as f:
+        w = csv.writer(f); w.writerow(["pokus", "zbyly_teren_odecet_%", "zbyly_teren_LMS_%", "ztracene_srazky_odecet_%", "ztracene_srazky_LMS_%"])
+        print(f"\nNa snimku od {PRAH} dBZ [%]\n{'':26s}{'zbyly teren':>18s}{'ztracene srazky':>20s}\n{'':26s}{'odecet':>10s}{'LMS':>8s}{'odecet':>12s}{'LMS':>8s}")
+        for nazev, p, d in POKUSY:
+            r = [100 * V[p, d, n][i] / V[p, d, n][i + 1] for i in (0, 2) for n in ("odecet", "LMS")]
+            w.writerow([nazev] + [f"{v:.2f}" for v in r]); print(f"{nazev:26s}{r[0]:10.1f}{r[1]:8.1f}{r[2]:12.1f}{r[3]:8.1f}")
 
     u, z, mapa = priprav(a.data, vybrane, testy[-1], 1)
     v = vstup(u, mapa); e = jadro(v[:, 0], v[:, 1], MU)

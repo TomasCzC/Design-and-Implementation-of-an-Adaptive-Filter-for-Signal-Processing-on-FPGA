@@ -1,0 +1,7 @@
+pokus,zbyly_teren_odecet_%,zbyly_teren_LMS_%,ztracene_srazky_odecet_%,ztracene_srazky_LMS_%
+mapa sedi presne,0.26,0.24,19.34,29.12
+kalibrace +6 dB,0.04,0.26,19.69,29.58
+kalibrace -6 dB,0.73,0.28,18.41,28.42
+posun o 1 bin,7.76,0.24,19.39,29.29
+posun o 3 biny,19.37,0.27,19.56,29.59
+posun o 3 biny a -6 dB,21.58,0.32,18.56,28.90

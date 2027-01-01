@@ -36,6 +36,8 @@ save_bd_design
 generate_target all [get_files $bd.bd]
 set wrapper [make_wrapper -files [get_files $bd.bd] -top]
 if {[llength [get_files -quiet ${bd}_wrapper.vhd]] == 0} { add_files -norecurse $wrapper }
+set fft $b/BAP.srcs/sources_1/new/fft_block.vhd
+if {[llength [get_files -quiet fft_block.vhd]] == 0} { add_files -norecurse $fft; set_property file_type {VHDL 2008} [get_files fft_block.vhd] }
 set_property top top_level [current_fileset]
 update_compile_order -fileset sources_1
 

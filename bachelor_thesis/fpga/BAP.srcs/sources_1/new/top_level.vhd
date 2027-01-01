@@ -6,6 +6,7 @@
 --   - clk_wiz_0
 --   - genesys2_radar_filter_wrapper
 --   - adaptive_filter_system
+--   - fft_block
 --   - oled_filter_status
 --
 -- Required clocking:
@@ -175,9 +176,31 @@ architecture rtl of top_level is
     --   15..0  number of finished samples (firmware waits until it changes)
     --   17..16 selected algorithm (00 LMS, 01 NLMS, 10 RLS)
     --   18     adaptation frozen
+    --   19     spectrum is ready
+    --   29..20 address of the spectrum bin that is now in y_result / e_result
     signal status_to_mb_s     : std_logic_vector(31 downto 0) := (others => '0');
     signal done_count_s       : unsigned(15 downto 0) := (others => '0');
     signal dsp_alg_sync_s     : std_logic_vector(1 downto 0) := (others => '0');
+
+    ---------------------------------------------------------------------------
+    -- FFT block. Control register from firmware:
+    --   3      start a new spectrum (edge)
+    --   4      source: 0 = d and e (default), 1 = x and y
+    --   5      y_result / e_result carry the spectrum instead of the filter output
+    --   25..16 address of the spectrum bin
+    ---------------------------------------------------------------------------
+    signal fft_start_toggle_s : std_logic := '0';
+    signal fft_start_f_s      : std_logic_vector(2 downto 0) := (others => '0');
+    signal fft_start_pulse_s  : std_logic := '0';
+    signal fft_source_f_s     : std_logic_vector(1 downto 0) := (others => '0');
+    signal fft_a_s, fft_b_s   : fix_point := FIX_ZERO;
+    signal fft_done_f_s       : std_logic := '0';
+    signal fft_done_toggle_s  : std_logic := '0';
+    signal fft_done_sys_s     : std_logic_vector(2 downto 0) := (others => '0');
+    signal fft_ready_s        : std_logic := '0';
+    signal fft_addr_s, fft_addr_d_s : unsigned(9 downto 0) := (others => '0');
+    signal fft_re_s, fft_im_s : signed(24 downto 0);
+    signal y_filter_sys_s, e_filter_sys_s : std_logic_vector(31 downto 0) := (others => '0');
 
 
     ---------------------------------------------------------------------------
@@ -544,8 +567,8 @@ begin
 
                 filter_valid_sys_s        <= '0';
 
-                y_result_to_mb_s          <= (others => '0');
-                e_result_to_mb_s          <= (others => '0');
+                y_filter_sys_s            <= (others => '0');
+                e_filter_sys_s            <= (others => '0');
                 done_count_s              <= (others => '0');
 
                 metrics_valid_meta_sys_s  <= '0';
@@ -564,8 +587,8 @@ begin
                 filter_valid_sys_s <= filter_valid_sync_sys_s xor filter_valid_sync_d_sys_s;
 
                 if (filter_valid_sync_sys_s xor filter_valid_sync_d_sys_s) = '1' then
-                    y_result_to_mb_s <= y_result_filter_vec_s;
-                    e_result_to_mb_s <= e_result_filter_vec_s;
+                    y_filter_sys_s   <= y_result_filter_vec_s;
+                    e_filter_sys_s   <= e_result_filter_vec_s;
                     done_count_s     <= done_count_s + 1;   -- result is ready
                 end if;
 
@@ -585,12 +608,69 @@ begin
     status_to_mb_s(15 downto 0)  <= std_logic_vector(done_count_s);
     status_to_mb_s(17 downto 16) <= dsp_alg_sync_s;
     status_to_mb_s(18)           <= dsp_led_sys_s(7);
-    status_to_mb_s(31 downto 19) <= (others => '0');
+    status_to_mb_s(19)           <= fft_ready_s;
+    status_to_mb_s(29 downto 20) <= std_logic_vector(fft_addr_d_s);
+    status_to_mb_s(31 downto 30) <= (others => '0');
 
     -- selected algorithm, decoded from the synchronised filter LEDs
     dsp_alg_sync_s <= "01" when dsp_led_sys_s(1) = '1' else
                       "10" when dsp_led_sys_s(2) = '1' else
                       "00";
+
+
+    ---------------------------------------------------------------------------
+    -- FFT block: spectrum before (d) and after the filter (e) in one transform
+    ---------------------------------------------------------------------------
+    process(clk_filter_s)
+    begin
+        if rising_edge(clk_filter_s) then
+            fft_start_f_s     <= fft_start_f_s(1 downto 0) & fft_start_toggle_s;
+            fft_source_f_s    <= fft_source_f_s(0) & control_from_mb_s(4);
+            fft_start_pulse_s <= fft_start_f_s(2) xor fft_start_f_s(1);
+            if fft_done_f_s = '1' then
+                fft_done_toggle_s <= not fft_done_toggle_s;
+            end if;
+        end if;
+    end process;
+
+    fft_a_s <= x_sample_s   when fft_source_f_s(1) = '1' else d_sample_s;
+    fft_b_s <= y_filtered_s when fft_source_f_s(1) = '1' else e_filtered_s;
+
+    u_fft_block : entity work.fft_block
+        port map (
+            clk     => clk_filter_s,
+            reset_n => filter_reset_n_s,
+            start   => fft_start_pulse_s,
+            valid   => filter_valid_s,
+            a_in    => fft_a_s,
+            b_in    => fft_b_s,
+            done    => fft_done_f_s,
+            rd_clk  => clk_mb_s,
+            rd_addr => fft_addr_s,
+            rd_re   => fft_re_s,
+            rd_im   => fft_im_s
+        );
+
+    process(clk_mb_s)
+    begin
+        if rising_edge(clk_mb_s) then
+            fft_done_sys_s <= fft_done_sys_s(1 downto 0) & fft_done_toggle_s;
+            fft_addr_s     <= unsigned(control_from_mb_s(25 downto 16));
+            fft_addr_d_s   <= fft_addr_s;          -- same delay as the result memory
+
+            if reset_n_s = '0' then
+                fft_ready_s <= '0';
+            elsif control_from_mb_s(3) = '1' and control_from_mb_d(3) = '0' then
+                fft_start_toggle_s <= not fft_start_toggle_s;
+                fft_ready_s        <= '0';         -- old spectrum is no longer valid
+            elsif (fft_done_sys_s(2) xor fft_done_sys_s(1)) = '1' then
+                fft_ready_s <= '1';
+            end if;
+        end if;
+    end process;
+
+    y_result_to_mb_s <= std_logic_vector(resize(fft_re_s, 32)) when control_from_mb_s(5) = '1' else y_filter_sys_s;
+    e_result_to_mb_s <= std_logic_vector(resize(fft_im_s, 32)) when control_from_mb_s(5) = '1' else e_filter_sys_s;
 
 
     ---------------------------------------------------------------------------

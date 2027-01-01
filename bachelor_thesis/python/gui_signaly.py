@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QHBoxLayout, QHeaderView, QMenu,
                                 QPushButton, QSpinBox, QVBoxLayout, QWidget)
 from pyqtgraph.exporters import ImageExporter
+import fft_model
 import overeni_lms as o
 import radar_lms as r
-from gui_spolecne import BARVY, TEXT2, Desetinne, Stranka, bunky, cz, graf, karta, karty_cisel, legenda, stitek, tabulka, zalozky
+from gui_spolecne import BARVY, TEXT2, Desetinne, Stranka, body_pri_priblizeni, bunky, cz, graf, karta, karty_cisel, legenda, stitek, tabulka, zalozky
 
 sys.path.insert(0, str(o.BP.parent / "semestral_project"))
 from src.config import LIMITS, PARAMS, PRESETS
@@ -28,8 +29,8 @@ ULOHY = ("Šum přes neznámou cestu", "Síťové rušení", "Bez reference (zpo
          "ANC: signál tak, jak je", "System ID / Relative (d = x)")
 REFERENCE = ("Sinus", "Tři harmonické", "Zpožděný vstup")
 KRITERIA = (("mse", "MSE", "střední kvadrát chyby e po ustálení"), ("jmin", "J_min", "nejmenší MSE, jaké jde s tímto počtem koeficientů dosáhnout"),
-            ("emse", "EMSE", "MSE − J_min"), ("misadj", "Misadjustment", "EMSE / J_min"), ("pred", "SNR před filtrem [dB]", "proti čistému signálu"),
-            ("po", "SNR po filtru [dB]", "proti čistému signálu"), ("zisk", "ΔSNR [dB]", "zlepšení filtrem"), ("n90", "N90 [vzorků]", "chyba klesla o 90 % cesty k ustálené hodnotě"))
+            ("emse", "EMSE", "MSE − J_min"), ("misadj", "Misadjustment", "EMSE / J_min"), ("pred", "SNR před filtrem (dB)", "proti čistému signálu"),
+            ("po", "SNR po filtru (dB)", "proti čistému signálu"), ("zisk", "ΔSNR (dB)", "zlepšení filtrem"), ("n90", "N90 (vzorků)", "chyba klesla o 90 % cesty k ustálené hodnotě"))
 ZNAK = {"mu": "μ", "lambd": "λ", "eps": "ε", "alpha": "α", "ro": "ρ", "order": "řád", "ifc": "regularizace"}
 NEJVIC = 100_000            # delsi signal se zkrati
 
@@ -174,12 +175,14 @@ class Signaly(Stranka):
         self.panel.insertWidget(self.panel.count() - 1, b); b.setMenu(m)
         b = QPushButton("Vrátit výchozí nastavení"); b.clicked.connect(self.reset); self.panel.addWidget(b)
 
-        h, self.karty = karty_cisel((("pred", "SNR před filtrem"), ("po", "SNR po filtru"), ("zisk", "Zlepšení"), ("ustaleni", "Ustálení [vzorků]"),
+        h, self.karty = karty_cisel((("pred", "SNR před filtrem"), ("po", "SNR po filtru"), ("zisk", "Zlepšení"), ("ustaleni", "Ustálení (vzorků)"),
                                      ("shoda", "Shoda desky s modelem"), ("rychlost", "Rychlost desky")))
         self.obsah.addLayout(h); self.pohled = zalozky(); self.obsah.addWidget(self.pohled, 1)
         self._prehled(); self._grafy(); self._kriteria()
         for klic, t in (("vstup", "Vstup"), ("vystup", "Výstup y"), ("chyba", "Chyba e"), ("mse", "MSE"), ("spektrum", "Spektrum")):
             m.addAction(t + "…", lambda k=klic: self.uloz_graf(k))
+        for g in (self.g_cas, self.g_uc, *self.grafy.values()):
+            body_pri_priblizeni(g)
         self.hotovo = True; self._zdroj(); self._uloha(); self._parametry()
 
     # ---------------- levy panel ----------------
@@ -216,7 +219,7 @@ class Signaly(Stranka):
         self.trida = QComboBox(); self.trida.currentIndexChanged.connect(self._novy_soubor); self.zaznam = self._cele(0, 0, 10 ** 6, self._novy_soubor)
         self._formular(r_, (("třída", self.trida), ("záznam", self.zaznam)))
         self.usek_od, self.usek_do = self._desetinne(0, 0, 1e9, 1), self._desetinne(0, 0, 1e9, 1)
-        self._formular(g, (("úsek od [s]", self.usek_od), ("délka [s]", self.usek_do)))
+        self._formular(g, (("úsek od (s)", self.usek_od), ("délka (s)", self.usek_do)))
         g.addWidget(stitek("Délka 0 je celý signál. Úsek jde vybrat i tažením v grafu Vstup.", "popis", True)); v.addStretch(1)
 
     def _zal_uloha(self):
@@ -224,8 +227,8 @@ class Signaly(Stranka):
         self.snr = self._desetinne(0, -40, 60, 1, 1); self.stred = self._desetinne(0, -1, 1, 0.05); self.std = self._desetinne(0.5, 0, 1.5, 0.05)
         self.ref = QComboBox(); self.ref.addItems(REFERENCE); self.ref.currentIndexChanged.connect(self._uloha)
         self.f_ref = self._desetinne(50, 0.001, 1e9, 1); self.zpozdeni = self._cele(1, 1, 10000)
-        self.w_ul, self.f_ul = self._formular(v, (("SNR před [dB]", self.snr), ("střed šumu", self.stred), ("STD šumu", self.std), ("reference", self.ref),
-                                                  ("kmitočet [Hz]", self.f_ref), ("zpoždění [vz.]", self.zpozdeni))); v.addStretch(1)
+        self.w_ul, self.f_ul = self._formular(v, (("SNR před (dB)", self.snr), ("střed šumu", self.stred), ("STD šumu", self.std), ("reference", self.ref),
+                                                  ("kmitočet (Hz)", self.f_ref), ("zpoždění (vz.)", self.zpozdeni))); v.addStretch(1)
 
     def _zal_algoritmus(self):
         v = self._zalozka("Algoritmus"); self.alg = self._vyber(v, [FPGA] + list(PARAMS), self._parametry)
@@ -235,22 +238,22 @@ class Signaly(Stranka):
     # ---------------- prave zalozky ----------------
     def _prehled(self):
         w = QWidget(objectName="stranka"); o_ = QVBoxLayout(w); o_.setContentsMargins(0, 12, 0, 0); o_.setSpacing(12); self.pohled.addTab(w, "Přehled")
-        k, hl, g = karta("Průběh v čase"); self.g_cas = graf("čas [s]", "amplituda"); g.addWidget(self.g_cas); o_.addWidget(k, 3)
+        k, hl, g = karta("Průběh v čase"); self.g_cas = graf("čas (s)", "amplituda"); g.addWidget(self.g_cas); o_.addWidget(k, 3)
         legenda(hl, (("s rušením", BARVY["vstup"]), ("po filtru", BARVY["lms"]), ("čistý signál", BARVY["chmu"])))
         b = QPushButton("Celý signál"); b.clicked.connect(lambda: self.vstup is not None and self.g_cas.setXRange(self.t[0], self.t[-1], padding=0)); hl.addWidget(b)
         self.k_d, self.k_v, self.k_s = (self._cara(self.g_cas, b, w) for b, w in (("vstup", 1), ("lms", 2), ("chmu", 1.2))); self.g_cas.setMouseEnabled(True, False)
         dole = QHBoxLayout(); dole.setSpacing(12); o_.addLayout(dole, 3)
-        k, _, g = karta("Učení"); self.g_uc = graf("vzorek", "zbytkové rušení [dB]"); g.addWidget(self.g_uc); dole.addWidget(k, 1); self.t_uc = k.titulek
+        k, _, g = karta("Učení"); self.g_uc = graf("vzorek", "zbytkové rušení (dB)"); g.addWidget(self.g_uc); dole.addWidget(k, 1); self.t_uc = k.titulek
         self.k_uc = self._cara(self.g_uc, "lms", 2); self.g_uc.setMouseEnabled(False, False)
         k, hl, g = karta("Porovnání algoritmů"); self.b_por = QPushButton("Porovnat"); self.b_csv = QPushButton("Uložit CSV"); self.b_csv.setEnabled(False)
         self.b_por.clicked.connect(self.porovnej); self.b_csv.clicked.connect(self.uloz_csv); hl.addWidget(self.b_por); hl.addWidget(self.b_csv)
-        self.tab = tabulka(["Algoritmus", "SNR po [dB]", "MSE [dB]", "Ustálení", "Výpočet [ms]"]); g.addWidget(self.tab); dole.addWidget(k, 1)
+        self.tab = tabulka(["Algoritmus", "SNR po (dB)", "MSE (dB)", "Ustálení", "Výpočet (ms)"]); g.addWidget(self.tab); dole.addWidget(k, 1)
 
     def _grafy(self):
         w = QWidget(objectName="stranka"); g = QGridLayout(w); g.setContentsMargins(0, 12, 0, 0); g.setSpacing(12); self.pohled.addTab(w, "Všechny grafy"); self.grafy = {}
         for klic, t, osa, r_, s_, sirka in (("vstup", "Vstup", "amplituda", 0, 0, 1), ("vystup", "Výstup filtru y", "amplituda", 0, 1, 1), ("chyba", "Chyba e", "amplituda", 1, 0, 1),
-                                           ("mse", "MSE (klouzavý průměr)", "MSE [dB]", 1, 1, 1), ("spektrum", "Spektrum (FFT)", "amplituda [dB]", 2, 0, 2)):
-            k, hl, v = karta(t); q = self.grafy[klic] = graf("kmitočet [Hz]" if klic == "spektrum" else "čas [s]", osa); v.addWidget(q); g.addWidget(k, r_, s_, 1, sirka)
+                                           ("mse", "MSE (průměr po úsecích)", "MSE (dB)", 1, 1, 1), ("spektrum", "Spektrum (FFT)", "amplituda (dB)", 2, 0, 2)):
+            k, hl, v = karta(t); self.t_spektrum = k.titulek; q = self.grafy[klic] = graf("kmitočet (Hz)" if klic == "spektrum" else "čas (s)", osa); v.addWidget(q); g.addWidget(k, r_, s_, 1, sirka)
             if klic == "spektrum":
                 legenda(hl, (("před filtrem", BARVY["vstup"]), ("po filtru", BARVY["lms"]))); self.db = QCheckBox("v dB", checked=True); self.db.toggled.connect(self.kresli); hl.addWidget(self.db)
         for k in ("vystup", "chyba", "mse"):
@@ -406,10 +409,13 @@ class Signaly(Stranka):
         self.stav.setText(" ".join(filter(None, (self.poznamka, "" if self.lista.deska() else "Model počítá stejnou aritmetikou jako VHDL." if alg == FPGA else "Výpočet v plovoucí řádové čárce."))))
         if self.surovy is not None and self.zdroj.currentIndex() == 1:
             self.oblast.blockSignals(True); self.oblast.setBounds((0, len(self.surovy[0]) / self.fs_)); self.oblast.setRegion((self.t[0], self.t[-1])); self.oblast.blockSignals(False)
-        self.kresli(); self.g_cas.setXRange(self.t[-1] - 0.05 * (self.t[-1] - self.t[0]), self.t[-1], padding=0)
+        self.kresli(); self.g_cas.setXRange(self.t[-min(100, len(self.t))], self.t[-1], padding=0.01)
         a = len(self.surovy[0]) / self.fs_ if self.zdroj.currentIndex() == 1 else None      # u souboru je v grafu Vstup cely zaznam
         for k in ("vstup", "vystup", "chyba", "mse"):
             self.grafy[k].setXRange(*((0, a) if k == "vstup" and a else (self.t[0], self.t[-1])), padding=0.01); self.grafy[k].enableAutoRange(axis="y")
+
+    def chci_spektrum(self):
+        return {"xy": not self.ch}                          # FFT blok dostane signal pred filtrem a vysledek
 
     def _z_grafu(self):
         a, b = self.oblast.getRegion()
@@ -426,17 +432,25 @@ class Signaly(Stranka):
             self.karty[k].setText(cz(h[k], 1 if j else 0, j))
         self.k_d.setData(self.t, z * m); self.k_v.setData(self.t, v * m); self.k_s.setData(self.t, self.s * m) if self.s is not None else self.k_s.setData([], [])
         for g in (self.g_cas, self.grafy["vstup"], self.grafy["vystup"], self.grafy["chyba"]):
-            g.setLabel("left", f"amplituda [{self.jednotka}]" if self.jednotka != "–" else "amplituda", color=TEXT2)
-        self.g_uc.setLabel("left", "zbytkové rušení [dB]" if self.s is not None else "MSE [dB]", color=TEXT2); self.k_uc.setData(np.arange(len(h["krivka"])) + h["okno"], h["krivka"])
-        self.k_y.setData(self.t, y * m); self.k_e.setData(self.t, e * m); o_ = h["okno"]; self.k_mse.setData(self.t[o_ - 1:], 10 * np.log10(np.maximum(klouzavy(e ** 2, o_), 1e-12)))
+            g.setLabel("left", f"amplituda ({self.jednotka})" if self.jednotka != "–" else "amplituda", color=TEXT2)
+        self.g_uc.setLabel("left", "zbytkové rušení (dB)" if self.s is not None else "MSE (dB)", color=TEXT2); i = np.arange(0, len(h["krivka"]), h["okno"]); self.k_uc.setData(i + h["okno"], h["krivka"][i])      # jeden bod = prumer z useku, useky se neprekryvaji
+        self.k_y.setData(self.t, y * m); self.k_e.setData(self.t, e * m); o_ = h["okno"]; m2 = 10 * np.log10(np.maximum(klouzavy(e ** 2, o_)[::o_], 1e-12)); self.k_mse.setData(self.t[o_ - 1::o_][:len(m2)], m2)
         if self.zdroj.currentIndex() == 1:                          # cely soubor, aby slo tazenim vybrat usek
             c = self.surovy[0]; self.k_vst.setData(np.arange(len(c)) / self.fs_, c)
         else:
             self.k_vst.setData(self.t, z * m)
         k = len(v) // 2
-        for kr, sig in ((self.k_s1, z), (self.k_s2, v)):            # spektrum az po ustaleni
-            f, a = fft_mag(sig[k:] * np.hanning(len(sig) - k) * 2, self.fs_); a = 2 * a * m; kr.setData(f, 20 * np.log10(np.maximum(a, 1e-6)) if self.db.isChecked() else a)
-        self.grafy["spektrum"].setLabel("left", "amplituda [dB]" if self.db.isChecked() else "amplituda", color=TEXT2); self.grafy["spektrum"].autoRange()
+        fpga = self.spektrum["z"] if self.spektrum and self.spektrum.get("z") is not None else None
+        if fpga is None:                                            # spektrum az po ustaleni
+            spektra = [fft_mag(sig[k:] * np.hanning(len(sig) - k) * 2, self.fs_) for sig in (z, v)]; spektra = [(f, 2 * a) for f, a in spektra]
+        else:
+            spektra = [(np.arange(512) * self.fs_ / 1024, a) for a in fft_model.spektra(fpga)]
+        self.t_spektrum.setText("Spektrum (FFT na PC)" if fpga is None else "Spektrum (FFT blok v desce, 1024 bodů)")
+        for kr, (f, a) in zip((self.k_s1, self.k_s2), spektra):
+            a = a * m; kr.setData(f, 20 * np.log10(np.maximum(a, 1e-6)) if self.db.isChecked() else a)
+        self.grafy["spektrum"].setLabel("left", "amplituda (dB)" if self.db.isChecked() else "amplituda", color=TEXT2); self.grafy["spektrum"].autoRange()
+        for g in (self.g_cas, self.g_uc, *self.grafy.values()):
+            g.uprav_body()
         for i, (k, t, vyznam) in enumerate(KRITERIA):
             x = h[k]; bunky(self.krit, i, [t, "–" if not np.isfinite(x) else cz(x, 0) if k == "n90" else cz(x, 2) if k in ("pred", "po", "zisk") else f"{x:.3g}".replace(".", ",").replace("-", "−"), "   " + vyznam], (0, 2))
 
@@ -466,7 +480,7 @@ class Signaly(Stranka):
     def uloz_csv(self):
         kam = o.BP / "results"; kam.mkdir(exist_ok=True); f = kam / f"porovnani_{datetime.now():%Y%m%d_%H%M%S}.csv"
         with open(f, "w", newline="", encoding="utf-8-sig") as g:
-            w = csv.writer(g, delimiter=";"); w.writerow([self.hlava]); w.writerow(["algoritmus", "SNR po [dB]", "MSE [dB]", "ustálení [vzorků]", "výpočet v PC [ms]"]); w.writerows(self.vysledky)
+            w = csv.writer(g, delimiter=";"); w.writerow([self.hlava]); w.writerow(["algoritmus", "SNR po (dB)", "MSE (dB)", "ustálení (vzorků)", "výpočet v PC (ms)"]); w.writerows(self.vysledky)
         self.stav.setText(f"Uloženo: results/{f.name}")
 
     def _zapis(self, klic, f):
