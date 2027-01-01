@@ -1,0 +1,9 @@
+numpy
+scipy
+matplotlib
+h5py
+numba
+pyqtgraph>=0.13
+PySide6-Essentials
+padasip
+wfdb

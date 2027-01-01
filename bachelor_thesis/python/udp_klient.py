@@ -33,6 +33,27 @@ def posli(s, cil, seq, blok, flags, pokusu=5):
     sys.exit(f"CHYBA: blok {seq}, deska {cil[0]} neodpovida. Postup je v LABORATOR.md.")
 
 
+def filtruj(ip, vstup, blok=64, postup=None):
+    """Vynuluje filtr na desce a posle vsechny dvojice (x, d) v Q16.16.
+    Vraci (y, e), cas v sekundach, pocet opakovani a pocet paketu.
+    postup(hotovo) se vola po kazdem paketu, pouziva ho radar_gui.py."""
+    vystup, opakovani = [], 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        t0 = time.perf_counter()
+        for seq, i in enumerate(range(0, len(vstup), blok)):
+            r, rf, op = posli(sock, (ip, PORT), seq, vstup[i:i + blok], FLAG_RESET if seq == 0 else 0)
+            if seq == 0 and (rf & 7):
+                sys.exit(f"CHYBA: na desce je {ALGORITMY[rf & 3]}, zmrazeno {rf >> 2 & 1}. Prepni SW0, SW1 a SW2 dolu.")
+            if rf & FLAG_CHYBA:
+                sys.exit(f"CHYBA: filtr v bloku {seq} neodpovedel")
+            vystup.append(r)
+            opakovani += op
+            if postup:
+                postup(min(i + blok, len(vstup)))
+        cas = time.perf_counter() - t0
+    return np.vstack(vystup), cas, opakovani, seq + 1
+
+
 def snr(cisty, odhad):
     return 10 * np.log10(np.sum(cisty ** 2) / np.sum((cisty - odhad) ** 2))
 
@@ -48,19 +69,7 @@ def main():
 
     s, x, d = o.uloha(a.vzorku, o.H2)
     vstup = np.column_stack([np.floor(q * o.S + 0.5).astype(np.int64) for q in (x, d)])
-    vystup, opakovani = [], 0
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        t0 = time.perf_counter()
-        for seq, i in enumerate(range(0, a.vzorku, a.blok)):
-            r, rf, op = posli(sock, (a.ip, PORT), seq, vstup[i:i + a.blok], FLAG_RESET if seq == 0 else 0)
-            if seq == 0 and (rf & 7):
-                sys.exit(f"CHYBA: na desce je {ALGORITMY[rf & 3]}, zmrazeno {rf >> 2 & 1}. Prepni SW0, SW1 a SW2 dolu.")
-            if rf & FLAG_CHYBA:
-                sys.exit(f"CHYBA: filtr v bloku {seq} neodpovedel")
-            vystup.append(r)
-            opakovani += op
-        cas = time.perf_counter() - t0
-    vystup = np.vstack(vystup)
+    vystup, cas, opakovani, paketu = filtruj(a.ip, vstup, a.blok)
     spatne = int(np.any(vystup != o.model_novy(vstup[:, 0], vstup[:, 1], MU), axis=1).sum())
 
     o.BP.joinpath("results").mkdir(exist_ok=True)
@@ -69,7 +78,7 @@ def main():
     k = max(0, a.vzorku - 2000)
     print(f"vzorku:      {a.vzorku}, opakovanych paketu {opakovani}")
     print(f"shoda:       {'vse stejne jako Python' if not spatne else f'NESEDI {spatne} vzorku'}")
-    print(f"rychlost:    {a.vzorku / cas:.0f} vzorku/s, {1e3 * cas / (seq + 1):.2f} ms na paket")
+    print(f"rychlost:    {a.vzorku / cas:.0f} vzorku/s, {1e3 * cas / paketu:.2f} ms na paket")
     print(f"ulozeno:     results/{soubor}")
     print(f"SNR:         {snr(s[k:], d[k:]):.2f} dB pred, {snr(s[k:], vystup[k:, 1] / o.S):.2f} dB po filtraci")
     if spatne:

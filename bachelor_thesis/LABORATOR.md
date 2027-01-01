@@ -42,6 +42,19 @@ Oba výpisy ulož nebo vyfoť, patří do kapitoly 4.2.3.
 
 Má vyjít `vse stejne jako Python`. Rychlost z výpisu patří do tabulky 4.5.
 
+## 4. Radarová data
+
+Až projde krok 3:
+
+    python aplikace.py
+
+1. Vpravo nahoře zvol **Deska**, adresa `192.168.1.50`. Na stránce Radar dej **Spustit na desce**.
+2. `Shoda desky s modelem` má být 100 %. Rychlost si zapiš.
+3. **Uložit obrázek okna**, soubor je v `results`.
+4. Totéž udělej na stránce **Signály**.
+
+Bez grafického okna totéž udělá `python radar_lms.py --ip 192.168.1.50`.
+
 ## Když to nejde
 
 | Co vidíš | Příčina | Co udělat |

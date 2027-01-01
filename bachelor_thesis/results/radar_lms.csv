@@ -1,0 +1,7 @@
+pokus,posun_binu,kalibrace_dB,teren_bez,teren_odecet,teren_LMS,celkem_bez,celkem_odecet,celkem_LMS
+mapa sedi presne,0,0,32.62,4.94,6.32,13.62,7.58,7.73
+kalibrace +6 dB,0,6,32.62,2.98,6.27,13.62,7.74,7.76
+kalibrace -6 dB,0,-6,32.62,8.88,6.85,13.62,7.76,7.74
+posun o 1 bin,1,0,32.62,10.54,6.34,13.62,8.16,7.73
+posun o 3 biny,3,0,32.62,15.17,6.37,13.62,8.99,7.74
+posun o 3 biny a -6 dB,3,-6,32.62,17.24,6.89,13.62,9.28,7.75
